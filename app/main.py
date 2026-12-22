@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.auth import issue_token, user_id_from_token
 from app.cart import add_to_cart
 from app.db import connect
+from app.orders import place_order, preview_order
 
 app = FastAPI(title="Twiggy Genie")
 
@@ -21,6 +22,11 @@ class EvalProfile(BaseModel):
 class AddToCartRequest(BaseModel):
     dish_id: str
     quantity: int = Field(default=1, gt=0, le=10)
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: UUID
+    reconfirmed: bool = False
 
 
 @app.post("/api/eval/token")
@@ -50,3 +56,15 @@ def current_user(authorization: str = Header(...)) -> int:
 def cart_add(body: AddToCartRequest, user_id: int = Depends(current_user)):
     with connect() as conn:
         return add_to_cart(conn, user_id, body.dish_id, body.quantity)
+
+
+@app.post("/api/orders/preview")
+def orders_preview(user_id: int = Depends(current_user)):
+    with connect() as conn:
+        return preview_order(conn, user_id)
+
+
+@app.post("/api/orders")
+def orders_place(body: PlaceOrderRequest, user_id: int = Depends(current_user)):
+    with connect() as conn:
+        return place_order(conn, user_id, str(body.confirmation_id), body.reconfirmed)
