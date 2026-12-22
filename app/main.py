@@ -1,9 +1,11 @@
 from uuid import uuid4
 
-from fastapi import FastAPI
+import jwt
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from app.auth import issue_token
+from app.auth import issue_token, user_id_from_token
+from app.cart import add_to_cart
 from app.db import connect
 
 app = FastAPI(title="Twiggy Genie")
@@ -16,10 +18,13 @@ class EvalProfile(BaseModel):
     budget: int = Field(default=500, gt=0)
 
 
+class AddToCartRequest(BaseModel):
+    dish_id: str
+    quantity: int = Field(default=1, gt=0, le=10)
+
+
 @app.post("/api/eval/token")
 def eval_token(profile: EvalProfile):
-    # Eval users get a throwaway email and no real password.
-    # Real signup and login come later with proper hashing.
     with connect() as conn, conn.cursor() as cur:
         cur.execute(
             """INSERT INTO users (email, password_hash, name, address,
@@ -31,3 +36,17 @@ def eval_token(profile: EvalProfile):
         )
         user_id = cur.fetchone()[0]
     return {"token": issue_token(user_id)}
+
+
+def current_user(authorization: str = Header(...)) -> int:
+    token = authorization.removeprefix("Bearer ").strip()
+    try:
+        return user_id_from_token(token)
+    except jwt.PyJWTError:
+        raise HTTPException(401, "invalid token")
+
+
+@app.post("/api/cart/items")
+def cart_add(body: AddToCartRequest, user_id: int = Depends(current_user)):
+    with connect() as conn:
+        return add_to_cart(conn, user_id, body.dish_id, body.quantity)
