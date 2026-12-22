@@ -1,15 +1,25 @@
+from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from app import cart, orders
 from app.auth import issue_token, user_id_from_token
-from app.cart import add_to_cart
 from app.db import connect
-from app.orders import place_order, preview_order
+from app.mcp_server import mcp
 
-app = FastAPI(title="Twiggy Genie")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Mounted sub-apps don't run their own lifespan, so start the MCP session manager here.
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
+app.mount("/mcp", mcp.streamable_http_app())
 
 
 class EvalProfile(BaseModel):
@@ -55,16 +65,16 @@ def current_user(authorization: str = Header(...)) -> int:
 @app.post("/api/cart/items")
 def cart_add(body: AddToCartRequest, user_id: int = Depends(current_user)):
     with connect() as conn:
-        return add_to_cart(conn, user_id, body.dish_id, body.quantity)
+        return cart.add_to_cart(conn, user_id, body.dish_id, body.quantity)
 
 
 @app.post("/api/orders/preview")
 def orders_preview(user_id: int = Depends(current_user)):
     with connect() as conn:
-        return preview_order(conn, user_id)
+        return orders.preview_order(conn, user_id)
 
 
 @app.post("/api/orders")
 def orders_place(body: PlaceOrderRequest, user_id: int = Depends(current_user)):
     with connect() as conn:
-        return place_order(conn, user_id, str(body.confirmation_id), body.reconfirmed)
+        return orders.place_order(conn, user_id, str(body.confirmation_id), body.reconfirmed)
